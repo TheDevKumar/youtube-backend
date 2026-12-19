@@ -1,8 +1,8 @@
 import { asyncHandler } from "../utils/asyncHandler.js";
 import {ApiError} from "../utils/ApiError.js"
-import {User} from "../models/user.model.js"
 import {uploadOnClouduinary} from "../utils/cloudinary.js"
 import { ApiResponse } from "../utils/ApiResponse.js";
+import {User} from "../models/user.model.js"
 
 
 const generateAccessAndRefreshToken = async(userId)=>{
@@ -17,7 +17,7 @@ const generateAccessAndRefreshToken = async(userId)=>{
 
        return {accessToken , refreshToken}
     } catch (error) {
-        throw new ApiError(500, "Something Went wrong while generating refresh and access token")
+        throw new ApiError(500, `Something Went wrong while generating refresh and access token: ${error.message}`)
     }
 }
 
@@ -118,14 +118,15 @@ const loginUser = asyncHandler( async(req,res)=>{
    const loggedInUser = await User.findById(user._id).select("-password -refreshToken")
 
    const options = {
-    httpOny: true,
+    httpOnly: true,
     secure: true
-   }
+
+}
 
 
    res.status(200).cookie("accessToken" ,  accessToken , options).cookie("refreshToken" , refreshToken , options).json(
     new ApiResponse(200, {
-        user: loginUser, accessToken, refreshToken
+        user: loggedInUser, accessToken, refreshToken
     }),
     "User logged in Sucessfully"
    )
@@ -134,10 +135,10 @@ const loginUser = asyncHandler( async(req,res)=>{
 
 const logoutUser = asyncHandler(async(req,res) =>{
     await User.findByIdAndUpdate(
-        req.user.id,
+        req.user._id,
         {
-            $set: {
-                refreshToken : undefined
+            $unset: {
+                refreshToken : 1
             }
        },
        {
@@ -145,19 +146,58 @@ const logoutUser = asyncHandler(async(req,res) =>{
        }
     )
 
+   const options = {
+    httpOnly: true,
+    secure: true
+}
+
+    return res
+    .status(200)
+    .clearCookie("accessToken" , options)
+    .clearCookie("refreshToken" , options)
+    .json(new ApiResponse(200 , {} , "user logged out"))
+})
+
+
+const refreshAccessToken = asyncHandler(async(req,res)=>{
+
+    const incomingRefreshToken = req.cookies.refreshToken || req.body.refreshToken
+
+    if(!icomingRefreshToken){
+        throw new ApiError(400, "Unauthorized request")
+    }
+    
+    const decodedToken =jwt.verify(incomingRefreshToken, process.env.REFRESH_TOKEN_SECRET)
+
+    const user = await User.findById(decodedToken._id)
+    if(!user){
+        throw new ApiError(401, "Invalid refresh token")
+    }
+
+    if(incomingRefreshToken !== user?.refreshToken){
+        throw new ApiError(401, "Invalid refresh token")
+    }
+
     const options = {
-        httpOnly : true,
+        httpOnly: true,
         secure: true
     }
 
-    return res.status(200).clearCookie("accessToken" , options).clearCookie("refreshToken" , option).json(new ApiResponse(200 , {} , "user logged out"))
+    await generateAccessAndRefreshToken(user._id)
+
+    return res.status(200).cookie("accessToken" , accessToken , options).cookie("refreshToken" , refreshToken , options).json(
+        new ApiResponse(200, {
+            accessToken, refreshToken
+        }, "Access token refreshed successfully")
+    )
+
+
 })
 
 
 
 
 
+export {registerUser , loginUser , logoutUser, refreshAccessToken}
 
 
-
-export {registerUser , loginUser , logoutUser}
